@@ -12,19 +12,12 @@ import {
   startOfMonth,
   toKey,
   weekdayOf,
-} from '../src/schedule';
+} from '../src/lib/schedule';
 import type { Frequency, Supplement } from '../src/types';
+import { supplement as make } from './fixtures';
 
-const supplement = (frequency: Frequency, overrides: Partial<Supplement> = {}): Supplement => ({
-  id: 's1',
-  name: 'Test',
-  frequency,
-  color: 'blue',
-  startDate: '2026-01-01',
-  archivedAt: null,
-  sortIndex: 0,
-  ...overrides,
-});
+const supplement = (frequency: Frequency, overrides: Partial<Supplement> = {}): Supplement =>
+  make('s1', frequency, { name: 'Test', ...overrides });
 
 describe('date helpers', () => {
   it('formats a local date without drifting to the previous day', () => {
