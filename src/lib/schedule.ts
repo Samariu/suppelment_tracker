@@ -1,4 +1,4 @@
-import type { DateKey, Frequency, Supplement } from './types';
+import type { DateKey, Frequency, Supplement } from '../types';
 
 const pad = (n: number): string => String(n).padStart(2, '0');
 

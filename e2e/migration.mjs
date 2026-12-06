@@ -1,100 +1,103 @@
 import { fail, launch } from './browser.mjs';
 
 /**
- * Upgrading from the pre-colour database. Builds a genuine v1 store by hand,
- * then loads the app and checks the v2 migration hands every supplement a
- * colour — in list order, and persisted rather than derived on read.
+ * Upgrading real databases from earlier versions. For each of v1 (no colours)
+ * and v2 (colours, no dose/stock), builds a genuine store by hand with the
+ * app's script blocked, then boots the app and checks the v3 migration: list
+ * order and history survive, colours are assigned in order, new fields get
+ * defaults, and everything is written back to disk rather than derived.
  */
 const BASE = process.env.APP_URL ?? 'http://localhost:5173/';
+const APP_ENTRY = /\/(src\/main\.tsx|assets\/index-[^/]*\.js)/;
 
 const browser = await launch();
-const context = await browser.newContext({ viewport: { width: 414, height: 896 } });
-const page = await context.newPage();
 
-// Load the page with the app's own script blocked: that gives us the right
-// origin to build the old database in, with no live connection to fight over
-// (a version change is blocked while any connection is open).
-// Regex, not a glob: the dev server appends a cache-busting query to the entry.
-const APP_ENTRY = /\/(src\/main\.ts|assets\/index-[^/]*\.js)/;
-await page.route(APP_ENTRY, (route) => route.abort());
-await page.goto(BASE, { waitUntil: 'domcontentloaded' });
-if ((await page.locator('.tabs').count()) !== 0) fail('the app booted despite its script being blocked');
+async function check(oldVersion) {
+  const context = await browser.newContext({ viewport: { width: 400, height: 860 } });
+  const page = await context.newPage();
+  await page.route(APP_ENTRY, (route) => route.abort());
+  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
 
-await page.evaluate(
-  () =>
-    new Promise((resolve, reject) => {
-      const req = indexedDB.open('supptracker', 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        db.createObjectStore('supplements', { keyPath: 'id' });
-        const logs = db.createObjectStore('logs', { keyPath: 'id' });
-        logs.createIndex('by_date', 'date');
-        logs.createIndex('by_supplement', 'supplementId');
-      };
-      req.onsuccess = () => {
-        const db = req.result;
-        const tx = db.transaction('supplements', 'readwrite');
-        const store = tx.objectStore('supplements');
-        const base = { frequency: { kind: 'daily' }, startDate: '2026-08-01', archivedAt: null };
-        // Inserted out of order, to prove sortIndex drives the assignment.
-        store.put({ ...base, id: 'b', name: 'Second', sortIndex: 1 });
-        store.put({ ...base, id: 'a', name: 'First', sortIndex: 0 });
-        store.put({ ...base, id: 'c', name: 'Third', sortIndex: 2 });
-        tx.oncomplete = () => {
-          db.close();
-          resolve();
+  const today = await page.evaluate(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+
+  await page.evaluate(
+    ({ version, today }) =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open('supptracker', version);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          db.createObjectStore('supplements', { keyPath: 'id' });
+          const logs = db.createObjectStore('logs', { keyPath: 'id' });
+          logs.createIndex('by_date', 'date');
+          logs.createIndex('by_supplement', 'supplementId');
         };
-        tx.onerror = () => reject(tx.error);
-      };
-      req.onerror = () => reject(req.error);
-      req.onblocked = () => reject(new Error('v1 open was blocked'));
-    }),
-);
-
-await page.unroute(APP_ENTRY);
-
-// A hash-only navigation would not re-fetch the document, so the blocked entry
-// script has to be pulled in by an explicit reload.
-await page.goto(`${BASE}#/supplements`);
-await page.reload({ waitUntil: 'networkidle' });
-await page.waitForFunction(() => document.querySelectorAll('.supp__name').length === 3);
-
-const names = await page.locator('.supp__name').allTextContents();
-if (names.join() !== 'First,Second,Third') fail(`unexpected order after upgrade: ${names}`);
-
-// Read the records back out of storage: the colour must be on disk, not computed.
-const stored = await page.evaluate(
-  () =>
-    new Promise((resolve, reject) => {
-      const req = indexedDB.open('supptracker');
-      req.onsuccess = () => {
-        const db = req.result;
-        const all = db.transaction('supplements', 'readonly').objectStore('supplements').getAll();
-        all.onsuccess = () => {
-          resolve({
-            version: db.version,
-            rows: [...all.result]
-              .sort((x, y) => x.sortIndex - y.sortIndex)
-              .map((s) => ({ id: s.id, color: s.color })),
-          });
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['supplements', 'logs'], 'readwrite');
+          const s = tx.objectStore('supplements');
+          const base = { frequency: { kind: 'daily' }, startDate: '2026-08-01', archivedAt: null };
+          const colour = (c) => (version >= 2 ? { color: c } : {});
+          // Inserted out of order, to prove sortIndex drives colour assignment.
+          s.put({ ...base, ...colour('green'), id: 'b', name: 'Second', sortIndex: 1 });
+          s.put({ ...base, ...colour('violet'), id: 'a', name: 'First', sortIndex: 0 });
+          s.put({ ...base, ...colour('red'), id: 'c', name: 'Third', sortIndex: 2 });
+          tx.objectStore('logs').put({ id: `${today}|a`, date: today, supplementId: 'a', takenAt: new Date().toISOString() });
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
         };
-        all.onerror = () => reject(all.error);
-      };
-      req.onerror = () => reject(req.error);
-    }),
-);
+        req.onerror = () => reject(req.error);
+        req.onblocked = () => reject(new Error('open was blocked'));
+      }),
+    { version: oldVersion, today },
+  );
 
-if (stored.version !== 2) fail(`expected schema version 2, got ${stored.version}`);
-const colors = stored.rows.map((r) => r.color);
-if (colors.some((c) => !c)) fail(`a supplement kept no colour: ${JSON.stringify(stored.rows)}`);
-if (new Set(colors).size !== 3) fail(`colours were not distinct: ${colors}`);
-if (colors.join() !== 'blue,yellow,magenta') fail(`unexpected colour order: ${colors}`);
+  await page.unroute(APP_ENTRY);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('.dose').first().waitFor();
 
-// And the migrated colours actually reach the calendar.
-await page.goto(`${BASE}#/stats`);
-await page.locator('.calendar__grid').waitFor();
-const legendDots = await page.locator('.bars__item .dot').count();
-if (legendDots !== 3) fail(`expected 3 legend dots, got ${legendDots}`);
+  const names = await page.locator('.dose__name').allTextContents();
+  if (names.join() !== 'First,Second,Third') fail(`v${oldVersion}: unexpected order: ${names}`);
+  const ticked = await page.locator('.dose--taken .dose__name').allTextContents();
+  if (ticked.join() !== 'First') fail(`v${oldVersion}: history lost, ticked = ${ticked}`);
 
-console.log(`migration: ok — v1 → v${stored.version}, colours ${colors.join(', ')}`);
+  const stored = await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open('supptracker');
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['supplements', 'logs'], 'readonly');
+          const supps = tx.objectStore('supplements').getAll();
+          const logs = tx.objectStore('logs').getAll();
+          tx.oncomplete = () =>
+            resolve({ version: db.version, supps: supps.result.sort((x, y) => x.sortIndex - y.sortIndex), logs: logs.result });
+          tx.onerror = () => reject(tx.error);
+        };
+        req.onerror = () => reject(req.error);
+      }),
+  );
+
+  if (stored.version !== 3) fail(`v${oldVersion}: expected schema 3, got ${stored.version}`);
+  const colors = stored.supps.map((s) => s.color).join();
+  const expected = oldVersion === 1 ? 'blue,yellow,magenta' : 'violet,green,red';
+  if (colors !== expected) fail(`v${oldVersion}: colours ${colors}, expected ${expected}`);
+  for (const s of stored.supps) {
+    if (s.dose !== '' || s.unitsPerDose !== 1 || s.unit !== 'capsule' || s.stock !== null || s.lowStockDays !== 7) {
+      fail(`v${oldVersion}: defaults not written: ${JSON.stringify(s)}`);
+    }
+  }
+  if (stored.logs.length !== 1 || stored.logs[0].units !== 1) fail(`v${oldVersion}: log not upgraded: ${JSON.stringify(stored.logs)}`);
+
+  console.log(`migration v${oldVersion} → v3: ok (colours ${colors})`);
+  await context.close();
+}
+
+await check(1);
+await check(2);
 await browser.close();

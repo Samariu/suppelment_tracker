@@ -8,22 +8,24 @@ and nothing leaves your device.
 
 ## What it does
 
-- **Today's checklist** — one flat list of everything due today, with big tap targets.
-  Tick something off and the progress bar updates.
-- **Flexible schedules** — each supplement is either *every day*, *every N days*
-  (so iron can show up every second day), or *certain weekdays*.
-- **Back-fill yesterday** — forgot to log last night? Switch to Yesterday and tick it.
-  Older days stay as they were, so the numbers keep meaning something.
-- **Progress** — a month calendar where each day carries a coloured dot for every
-  supplement you took, with 7- and 30-day adherence above it and a per-supplement
-  breakdown below, sorted worst-first so gaps are easy to spot. Tap any day for a
-  named list of what was due and whether you took it; page between months with the
-  arrows.
-- **Colours** — each supplement gets one of eight preset colours, assigned automatically
-  when you add it and changeable in its edit form.
+- **Today** — a compact checklist of everything due, with a progress ring. A week strip
+  above it shows each day's completion; page back through the weeks to open any past day.
+- **Editable history** — every past day can be corrected, from the week strip on Today
+  or by tapping a day in the History calendar. Days before a supplement's *Tracking since*
+  date aren't counted; move that date back to fill in older days.
+- **Dose and supply** — each supplement has an optional strength ("200 mg"), a number of
+  units per dose ("2 capsules"), and an optional counted supply. The count goes down as
+  you log doses, the app estimates how many days are left from the schedule, and warns on
+  Today (and with a dot on the Supplements tab) once you're below your warning threshold.
+  **Refill** adds a new pack to what's left.
+- **Flexible schedules** — every day, every N days, or certain weekdays.
+- **History** — 7- and 30-day adherence, a streak of complete days, a month calendar of
+  rings with a coloured dot per supplement taken, and a per-supplement breakdown sorted
+  worst-first.
 - **Archive instead of delete** — archived supplements drop off the checklist but keep
   their history. Permanent deletion is a separate, confirmed action.
-- **Backup** — export everything as JSON and import it back on another device.
+- **Backup** — export everything as JSON and import it back on another device. Backups
+  from the previous version still import.
 
 Days before you added a supplement never count against it, and days when nothing was
 due are not counted as misses.
@@ -61,23 +63,25 @@ Installing it matters: iOS gives home-screen web apps their own, more durable st
 and the app then opens full-screen without browser chrome. Once installed it works with
 no connection at all.
 
-Because data lives only in the browser that stored it, use **Export backup** on the
-Progress tab before switching phones or clearing site data.
+Because data lives only in the browser that stored it, use **Export** on the
+Supplements tab before switching phones or clearing site data.
 
 ## How it's put together
 
-No UI framework — plain TypeScript, a ~70-line IndexedDB wrapper, and a small DOM
-helper. The build is Vite plus `vite-plugin-pwa` for the manifest and service worker.
+Preact with signals for state, a small IndexedDB layer, and plain CSS. The build is Vite
+plus `vite-plugin-pwa` for the manifest and service worker. The display face is Fraunces,
+bundled so it works offline.
 
 | Path | Contents |
 | --- | --- |
 | `src/types.ts` | The data model |
-| `src/schedule.ts` | Date maths, month helpers, and the `isDue` rules |
-| `src/stats.ts` | Adherence figures and the calendar month grid |
-| `src/palette.ts` | The eight dot colours and how they are handed out |
-| `src/db.ts` | IndexedDB access |
-| `src/backup.ts` | Export, and a validating import |
-| `src/views/` | The three screens |
+| `src/lib/schedule.ts` | Date maths and the `isDue` rules |
+| `src/lib/stats.ts` | Adherence, streak and the calendar month grid |
+| `src/lib/stock.ts` | Supply count, days left, low-stock levels |
+| `src/lib/palette.ts` | The eight supplement colours and how they are handed out |
+| `src/data/` | IndexedDB access and migration, backup, and the shared record normaliser |
+| `src/store.ts` | App state (signals) and every action that changes it |
+| `src/components/`, `src/screens/` | The UI |
 | `tests/` | Unit tests for the pure logic |
 | `e2e/` | Browser scripts used to verify the app end to end |
 | `scripts/generate-icons.py` | Regenerates the app icons from `public/icon.svg` |
@@ -85,14 +89,22 @@ helper. The build is Vite plus `vite-plugin-pwa` for the manifest and service wo
 Dates are handled as local-time `YYYY-MM-DD` strings throughout, with day differences
 computed in UTC so a daylight-saving change can never shift a day.
 
+**The supply count is derived, never stored.** A supplement keeps the amount counted at a
+moment (`stock.amount` at `stock.asOf`); the live figure is that minus the units of every
+dose logged for a later day (or the same day, ticked after the count). So ticking,
+unticking or back-filling any day keeps the count right with no bookkeeping, and a dose
+back-filled for a day *before* the count never draws on the new supply. Each log stores
+the units it used, so changing "units per dose" later doesn't rewrite the past.
+
+**Migration.** The database is at schema v3. Opening an older one runs every record
+through the same normaliser that backup import uses, so v1 and v2 data (and v1 backups)
+land with colours, dose and stock defaults filled in.
+
 A supplement stores its colour as a slot name, never a hex, so the light and dark steps
-resolve from CSS at render time. The eight slots were checked with a palette validator
-against the app's real card surfaces: dots for different supplements share a cell, so
-every pair can be adjacent, and under that strict test no set larger than four stays
-separable for colourblind readers in both themes. The first four handed out are that
-best set — past four, colour is a hint rather than the whole story, which is why the
-calendar also keeps each supplement's dot in a stable position, names everything in the
-day breakdown, and uses the per-supplement list as its legend.
+resolve from CSS at render time. The eight slots were validated for separability against
+white and a dark slate card; the new warm surfaces sit within a hair of those luminances.
+Past four colours, colour is a hint rather than the whole story, which is why every list
+also names each supplement.
 
 ### Browser checks
 
@@ -105,7 +117,7 @@ npm install --no-save playwright && npx playwright install chromium
 npm run dev                       # in one terminal
 npm run e2e                       # drives the whole app, writes e2e/screenshots/
 
-npm run e2e:migration             # upgrading a pre-colour database
+npm run e2e:migration             # upgrading v1 and v2 databases to v3
 
 BASE_PATH=/suppelment_tracker/ npm run build
 BASE_PATH=/suppelment_tracker/ npm run preview -- --port 5190

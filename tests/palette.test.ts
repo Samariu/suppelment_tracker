@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLOR_KEYS, PALETTE, colorByIndex, colorVar, isColorKey, nextColor } from '../src/palette';
+import { COLOR_KEYS, PALETTE, colorByIndex, colorVar, isColorKey, nextColor } from '../src/lib/palette';
 
 describe('palette', () => {
   it('starts with the four slots that stay distinguishable side by side', () => {

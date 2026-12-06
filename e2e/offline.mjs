@@ -16,8 +16,8 @@ await page.goto(URL_BASE, { waitUntil: 'networkidle' });
 // Add a supplement and tick it so there is state to survive the outage.
 await page.getByRole('button', { name: 'Add a supplement' }).click();
 await page.locator('#supp-name').fill('Magnesium 200mg');
-await page.getByRole('button', { name: 'Add', exact: true }).click();
-await page.waitForFunction(() => document.querySelectorAll('.supp__name').length === 1);
+await page.getByRole('button', { name: 'Add supplement' }).click();
+await page.locator('.dose').first().waitFor();
 await page.getByRole('link', { name: 'Today' }).click();
 await page.locator('.dose').first().click();
 await page.locator('.dose--taken').first().waitFor();
@@ -45,8 +45,8 @@ const offlineDoses = await page.locator('.dose__name').allTextContents();
 if (!offlineDoses.includes('Magnesium 200mg')) fail(`offline list was ${offlineDoses}`);
 
 // Navigating between views must also work with no network.
-await page.getByRole('link', { name: 'Progress' }).click();
-await page.locator('.calendar__grid').waitFor();
+await page.getByRole('link', { name: 'History' }).click();
+await page.locator('.cal__grid').waitFor();
 const bars = await page.locator('.bars__name').count();
 if (bars !== 1) fail(`offline stats showed ${bars} supplements`);
 
